@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { v4 as uuid } from 'uuid'
 import type { Trip, TripDay, PlaceEntry, TravelSegment } from '../types'
 import { formatDisplay } from '../utils/dates'
 import { PlaceModal } from './PlaceModal'
@@ -12,7 +13,9 @@ interface Props {
   onAddActivity: (dayId: string, place: PlaceEntry) => void
   onUpdateActivity: (dayId: string, placeId: string, updates: Partial<PlaceEntry>) => void
   onRemoveActivity: (dayId: string, placeId: string) => void
-  onSetTravel: (dayId: string, travel: TravelSegment | null) => void
+  onAddTravel: (segment: TravelSegment) => void
+  onRemoveTravel: (segmentId: string) => void
+  onUpdateTravel: (segmentId: string, updates: Partial<TravelSegment>) => void
   onRemoveDay: () => void
   onClose: () => void
 }
@@ -26,12 +29,19 @@ const TYPE_LABELS: Record<TravelSegment['type'], string> = {
   other: '· Other',
 }
 
+function emptySegment(): TravelSegment {
+  return { id: uuid(), type: 'flight', from: '', to: '', departureTime: '', arrivalTime: '', details: '', booked: false }
+}
+
 export function DayPanel({
   trip, day, selectedPlaceId, onSelectPlace,
-  onUpdateDay, onAddActivity, onUpdateActivity, onRemoveActivity, onSetTravel, onRemoveDay, onClose,
+  onUpdateDay, onAddActivity, onUpdateActivity, onRemoveActivity,
+  onAddTravel, onRemoveTravel, onUpdateTravel, onRemoveDay, onClose,
 }: Props) {
   const [editingPlace, setEditingPlace] = useState<PlaceEntry | null>(null)
   const [addingPlace, setAddingPlace] = useState(false)
+  const [addingTravel, setAddingTravel] = useState(false)
+  const [draftTravel, setDraftTravel] = useState<TravelSegment>(emptySegment)
 
   if (!day) {
     return (
@@ -44,23 +54,16 @@ export function DayPanel({
   }
 
   const cityColor = day.city ? trip.cityColors[day.city] : null
-  const hasTravel = day.travel !== null
+  const travels = Array.isArray(day.travel) ? day.travel : []
 
   function handleCityChange(city: string) {
     onUpdateDay(day!.id, { city: city || null })
   }
 
-  function toggleTravel() {
-    if (hasTravel) {
-      onSetTravel(day!.id, null)
-    } else {
-      onSetTravel(day!.id, { type: 'flight', from: '', to: '', details: '' })
-    }
-  }
-
-  function updateTravel(updates: Partial<TravelSegment>) {
-    if (!day!.travel) return
-    onSetTravel(day!.id, { ...day!.travel, ...updates })
+  function saveDraftTravel() {
+    onAddTravel({ ...draftTravel, id: uuid() })
+    setDraftTravel(emptySegment())
+    setAddingTravel(false)
   }
 
   function handlePlaceClick(placeId: string) {
@@ -102,55 +105,74 @@ export function DayPanel({
       <div className="section-divider">
         <div className="travel-toggle-row">
           <span className="section-label">Travel</span>
-          <label className="toggle-switch">
-            <input type="checkbox" checked={hasTravel} onChange={toggleTravel} />
-            <span className="toggle-slider" />
-          </label>
+          <button className="btn btn-ghost btn-sm" onClick={() => { setAddingTravel(true); setDraftTravel(emptySegment()) }}>+ Add</button>
         </div>
 
-        {hasTravel && day.travel && (
-          <div className="travel-form">
-            <div>
-              <div className="travel-type-row">
-                {TRAVEL_TYPES.map(type => (
-                  <button
-                    key={type}
-                    className={`travel-type-btn ${day.travel!.type === type ? 'active' : ''}`}
-                    onClick={() => updateTravel({ type })}
-                  >
-                    {TYPE_LABELS[type]}
-                  </button>
-                ))}
+        {/* Saved segments */}
+        {travels.map(seg => (
+          <div key={seg.id} className="travel-segment-card">
+            <div className="travel-segment-header">
+              <span className="travel-segment-type">{TYPE_LABELS[seg.type]}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
+                <label className="travel-booked-toggle" title={seg.booked ? 'Booked' : 'Not booked'}>
+                  <input type="checkbox" checked={seg.booked} onChange={e => onUpdateTravel(seg.id, { booked: e.target.checked })} />
+                  <span className={`travel-booked-label ${seg.booked ? 'booked' : ''}`}>{seg.booked ? 'Booked' : 'Unbooked'}</span>
+                </label>
+                <button className="icon-btn danger" onClick={() => onRemoveTravel(seg.id)}>×</button>
               </div>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            {(seg.from || seg.to) && (
+              <div className="travel-segment-route">
+                <span>{seg.from || '—'}</span>
+                {seg.departureTime && <span className="travel-segment-time">{seg.departureTime}</span>}
+                <span style={{ color: 'var(--text-3)' }}>→</span>
+                <span>{seg.to || '—'}</span>
+                {seg.arrivalTime && <span className="travel-segment-time">{seg.arrivalTime}</span>}
+              </div>
+            )}
+            {seg.details && <div className="travel-segment-details">{seg.details}</div>}
+          </div>
+        ))}
+
+        {/* Add form */}
+        {addingTravel && (
+          <div className="travel-form">
+            <div className="travel-type-row">
+              {TRAVEL_TYPES.map(type => (
+                <button key={type} className={`travel-type-btn ${draftTravel.type === type ? 'active' : ''}`} onClick={() => setDraftTravel(d => ({ ...d, type }))}>
+                  {TYPE_LABELS[type]}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 8, alignItems: 'end' }}>
               <div>
                 <label>From</label>
-                <input
-                  type="text"
-                  placeholder="Departure"
-                  value={day.travel.from}
-                  onChange={e => updateTravel({ from: e.target.value })}
-                />
+                <input type="text" placeholder="City or airport" value={draftTravel.from} onChange={e => setDraftTravel(d => ({ ...d, from: e.target.value }))} />
               </div>
+              <div style={{ color: 'var(--text-3)', fontSize: 16, paddingBottom: 8, textAlign: 'center' }}>→</div>
               <div>
                 <label>To</label>
-                <input
-                  type="text"
-                  placeholder="Arrival"
-                  value={day.travel.to}
-                  onChange={e => updateTravel({ to: e.target.value })}
-                />
+                <input type="text" placeholder="City or airport" value={draftTravel.to} onChange={e => setDraftTravel(d => ({ ...d, to: e.target.value }))} />
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 8, alignItems: 'end' }}>
+              <div>
+                <label>Departure time</label>
+                <input type="time" value={draftTravel.departureTime} onChange={e => setDraftTravel(d => ({ ...d, departureTime: e.target.value }))} />
+              </div>
+              <div style={{ color: 'var(--text-3)', fontSize: 16, paddingBottom: 8, textAlign: 'center' }}>→</div>
+              <div>
+                <label>Arrival time</label>
+                <input type="time" value={draftTravel.arrivalTime} onChange={e => setDraftTravel(d => ({ ...d, arrivalTime: e.target.value }))} />
               </div>
             </div>
             <div>
               <label>Details</label>
-              <input
-                type="text"
-                placeholder="Flight number, booking ref, departure time…"
-                value={day.travel.details}
-                onChange={e => updateTravel({ details: e.target.value })}
-              />
+              <input type="text" placeholder="Flight number, booking ref…" value={draftTravel.details} onChange={e => setDraftTravel(d => ({ ...d, details: e.target.value }))} />
+            </div>
+            <div className="modal-actions" style={{ marginTop: 4 }}>
+              <button className="btn btn-ghost btn-sm" onClick={() => setAddingTravel(false)}>Cancel</button>
+              <button className="btn btn-primary btn-sm" onClick={saveDraftTravel}>Save</button>
             </div>
           </div>
         )}
@@ -211,12 +233,6 @@ export function DayPanel({
         </button>
       </div>
 
-      {/* Remove day */}
-      <div style={{ marginTop: 20, paddingTop: 16, borderTop: '1px solid var(--border)' }}>
-        <button className="btn btn-danger btn-sm" onClick={onRemoveDay}>
-          Remove this day
-        </button>
-      </div>
 
       {addingPlace && (
         <PlaceModal

@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "TravelApp Maps Sync",
+  "version": "1.0.0",
+  "description": "Syncs your Google Maps saved lists to TravelApp",
+  "permissions": [
+    "storage",
+    "webRequest"
+  ],
+  "host_permissions": [
+    "https://www.google.com/maps/*",
+    "https://maps.googleapis.com/*",
+    "https://pavtsebqiunigzrwxncr.supabase.co/*"
+  ],
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.google.com/maps/*"],
+      "js": ["src/content.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "TravelApp Maps Sync"
+  }
+}

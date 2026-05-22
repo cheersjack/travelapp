@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import { format } from 'date-fns'
 import type { Trip, TripDay } from '../types'
 import { getTripDateRange, formatDateRange } from '../utils/dates'
@@ -10,9 +10,10 @@ interface Props {
   allDays: TripDay[]
   currentTripId: string | null
   onSelectTrip: (id: string) => void
-  onCreateTrip: (name: string, cities: string[], emoji: string) => void
+  onCreateTrip: (name: string, cities: import('../types').CityInput[], emoji: string) => void
   onSetEmoji: (tripId: string, emoji: string) => void
   onDeleteTrip: (id: string) => void
+  onRenameTrip: (tripId: string, name: string) => void
 }
 
 function sortScore(startDate: string | null, endDate: string | null): [number, string] {
@@ -39,11 +40,26 @@ function sortedTrips(trips: Trip[], allDays: TripDay[]): Trip[] {
 }
 
 export function TripSidebar({
-  trips, allDays, currentTripId, onSelectTrip, onCreateTrip, onSetEmoji, onDeleteTrip,
+  trips, allDays, currentTripId, onSelectTrip, onCreateTrip, onSetEmoji, onDeleteTrip, onRenameTrip,
 }: Props) {
   const [showModal, setShowModal] = useState(false)
   const [emojiPickerFor, setEmojiPickerFor] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editName, setEditName] = useState('')
+  const editRef = useRef<HTMLInputElement>(null)
+
+  function startEdit(tripId: string, currentName: string, e: React.MouseEvent) {
+    e.stopPropagation()
+    setEditingId(tripId)
+    setEditName(currentName)
+    setTimeout(() => editRef.current?.select(), 0)
+  }
+
+  function commitEdit() {
+    if (editingId && editName.trim()) onRenameTrip(editingId, editName.trim())
+    setEditingId(null)
+  }
 
   const ordered = sortedTrips(trips, allDays)
 
@@ -88,7 +104,28 @@ export function TripSidebar({
                   )}
                 </div>
                 <div className="trip-sidebar-info">
-                  <div className="trip-sidebar-name">{trip.name}</div>
+                  {editingId === trip.id ? (
+                    <input
+                      ref={editRef}
+                      className="trip-sidebar-name-input"
+                      value={editName}
+                      onChange={e => setEditName(e.target.value)}
+                      onBlur={commitEdit}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter') commitEdit()
+                        if (e.key === 'Escape') setEditingId(null)
+                      }}
+                      onClick={e => e.stopPropagation()}
+                    />
+                  ) : (
+                    <div
+                      className="trip-sidebar-name"
+                      onDoubleClick={e => startEdit(trip.id, trip.name, e)}
+                      title="Double-click to rename"
+                    >
+                      {trip.name}
+                    </div>
+                  )}
                   <div className="trip-sidebar-dates">{formatDateRange(startDate, endDate)}</div>
                 </div>
                 <button

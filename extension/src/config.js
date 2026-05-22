@@ -1,0 +1,3 @@
+export const SUPABASE_URL = 'https://pavtsebqiunigzrwxncr.supabase.co'
+export const SUPABASE_ANON_KEY = 'sb_publishable_GnmUXyLAgj_HnqPAxbMDcA_tB6yrK5Q'
+export const SUPABASE_SERVICE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBhdnRzZWJxaXVuaWd6cnd4bmNyIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc3OTM4NjkxNiwiZXhwIjoyMDk0OTYyOTE2fQ.H_ktl9Qc_jhIvF071TU3HF-s3zlLVV2I3KNTtSs5M1Y'

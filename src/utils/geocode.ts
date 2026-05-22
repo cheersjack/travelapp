@@ -1,59 +1,55 @@
-export interface GeoResult {
-  lat: number
-  lng: number
-}
-
 export interface PlaceSuggestion {
   name: string
   shortAddress: string
   fullAddress: string
   lat: number
   lng: number
+  placeId: string
 }
 
-export async function geocodeAddress(address: string): Promise<GeoResult | null> {
-  if (!address.trim()) return null
-  try {
-    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(address)}&limit=1`
-    const res = await fetch(url, {
-      headers: { 'Accept-Language': 'en', 'User-Agent': 'TravelPlannerApp/1.0' },
-    })
-    const data = await res.json()
-    if (data.length > 0) {
-      return { lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon) }
-    }
-    return null
-  } catch {
-    return null
-  }
-}
-
-export async function searchPlaces(query: string): Promise<PlaceSuggestion[]> {
+export async function searchPlacesGoogle(
+  query: string,
+  autocompleteService: google.maps.places.AutocompleteService,
+  placesService: google.maps.places.PlacesService,
+): Promise<PlaceSuggestion[]> {
   if (query.trim().length < 2) return []
-  try {
-    const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=6&addressdetails=1`
-    const res = await fetch(url, {
-      headers: { 'Accept-Language': 'en', 'User-Agent': 'TravelPlannerApp/1.0' },
-    })
-    const data = await res.json()
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return data.map((r: any) => {
-      const parts = (r.display_name as string).split(',').map((p: string) => p.trim())
-      const name = r.name || parts[0]
-      // Build a short context: meaningful non-numeric tail parts
-      const tail = parts.slice(1).filter((p: string) => !/^\d+$/.test(p) && p !== name)
-      const city = tail.find((p: string) => r.address?.city === p || r.address?.town === p || r.address?.village === p)
-      const country = r.address?.country
-      const context = [city, country].filter(Boolean).join(', ')
-      return {
-        name,
-        shortAddress: context || parts.slice(-2).join(', '),
-        fullAddress: r.display_name,
-        lat: parseFloat(r.lat),
-        lng: parseFloat(r.lon),
+
+  return new Promise(resolve => {
+    autocompleteService.getPlacePredictions(
+      { input: query, types: ['establishment', 'geocode'] },
+      (predictions, status) => {
+        if (status !== google.maps.places.PlacesServiceStatus.OK || !predictions) {
+          resolve([])
+          return
+        }
+
+        const results: PlaceSuggestion[] = []
+        let pending = predictions.slice(0, 6).length
+
+        predictions.slice(0, 6).forEach(prediction => {
+          placesService.getDetails(
+            { placeId: prediction.place_id, fields: ['name', 'geometry', 'formatted_address'] },
+            (place, detailStatus) => {
+              if (
+                detailStatus === google.maps.places.PlacesServiceStatus.OK &&
+                place?.geometry?.location
+              ) {
+                const parts = prediction.description.split(', ')
+                results.push({
+                  name: place.name ?? parts[0],
+                  shortAddress: parts.slice(1, 3).join(', '),
+                  fullAddress: prediction.description,
+                  lat: place.geometry.location.lat(),
+                  lng: place.geometry.location.lng(),
+                  placeId: prediction.place_id,
+                })
+              }
+              pending--
+              if (pending === 0) resolve(results)
+            }
+          )
+        })
       }
-    })
-  } catch {
-    return []
-  }
+    )
+  })
 }
