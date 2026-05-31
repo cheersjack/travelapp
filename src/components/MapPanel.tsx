@@ -85,7 +85,6 @@ function MapController({ tripId, cityPositions, markers, selectedDate, selectedC
     map.panTo(selectedAccomPosition)
   }, [selectedAccomPosition, map])
 
-  // Disable clicking on POIs (visual removal requires a Cloud Console Map ID with POIs turned off)
   useEffect(() => {
     if (!map) return
     map.setOptions({ clickableIcons: false })
@@ -207,8 +206,7 @@ export function MapPanel({ trip, days, ideas, accommodations, selectedDate, sele
         defaultZoom={2}
         mapId="2dcb66371d05cd8cf29198da"
         gestureHandling="greedy"
-        disableDefaultUI={false}
-        zoomControl={true}
+        disableDefaultUI={true}
         mapTypeControl={false}
         streetViewControl={false}
         fullscreenControl={false}

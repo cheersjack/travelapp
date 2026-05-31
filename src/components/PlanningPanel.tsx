@@ -5,7 +5,6 @@ import type { PlanningLink } from '../types'
 const DEFAULT_HEIGHT = 280
 const MIN_HEIGHT = 120
 const MAX_HEIGHT = 600
-const TAB_HEIGHT = 36
 
 async function fetchPageTitle(url: string): Promise<string | null> {
   const proxies = [
@@ -158,12 +157,10 @@ interface Props {
 }
 
 export function PlanningPanel({ planningLinks, onAdd, onRemove, onUpdateTitle, notes, onNotesChange }: Props) {
-  const [minimized, setMinimized] = useState(() => localStorage.getItem('planning-minimized') === 'true')
   const [height, setHeight] = useState(() => parseInt(localStorage.getItem('planning-height') ?? String(DEFAULT_HEIGHT)))
   const [adding, setAdding] = useState<PlanningLink['category'] | null>(null)
   const heightRef = useRef(height)
 
-  useEffect(() => { localStorage.setItem('planning-minimized', String(minimized)) }, [minimized])
   useEffect(() => { heightRef.current = height; localStorage.setItem('planning-height', String(height)) }, [height])
 
   function onDragStart(e: React.MouseEvent) {
@@ -187,70 +184,37 @@ export function PlanningPanel({ planningLinks, onAdd, onRemove, onUpdateTitle, n
     setAdding(null)
   }
 
-  const accomLinks = planningLinks.filter(l => l.category === 'accommodation')
   const otherLinks = planningLinks.filter(l => l.category === 'other')
 
   return (
-    <div className="planning-panel" style={{ height: minimized ? TAB_HEIGHT : height }}>
+    <div className="planning-panel" style={{ height }}>
       {/* Drag handle */}
-      {!minimized && (
-        <div className="planning-drag-handle" onMouseDown={onDragStart} title="Drag to resize">
-          <div className="planning-drag-grip" />
-        </div>
-      )}
-
-      {/* Header */}
-      <div className="planning-panel-header">
-        <span>Planning</span>
-        <button
-          className="planning-minimize-btn"
-          onClick={() => setMinimized(v => !v)}
-          title={minimized ? 'Expand' : 'Minimise'}
-        >
-          {minimized ? '▲' : '▼'}
-        </button>
+      <div className="planning-drag-handle" onMouseDown={onDragStart} title="Drag to resize">
+        <div className="planning-drag-grip" />
       </div>
 
-      {!minimized && (
-        <div className="planning-panel-body">
-          {/* Notes */}
-          <div className="planning-notes-section">
-            <NotesArea value={notes} onChange={onNotesChange} />
-          </div>
-
-          {/* Accommodation */}
-          <div className="planning-subsection">
-            <div className="planning-subsection-header">
-              <span className="planning-subsection-title">Accommodation Options</span>
-              {adding !== 'accommodation' && (
-                <button className="planning-add-btn" onClick={() => setAdding('accommodation')}>+ Add</button>
-              )}
-            </div>
-            {accomLinks.map(link => (
-              <LinkRow key={link.id} link={link} onRemove={() => onRemove(link.id)} onTitleFetched={t => onUpdateTitle(link.id, t)} />
-            ))}
-            {adding === 'accommodation' && (
-              <LinkInput showPrice onSave={(url, price) => addLink('accommodation', url, price)} onCancel={() => setAdding(null)} />
-            )}
-          </div>
-
-          {/* Other links */}
-          <div className="planning-subsection">
-            <div className="planning-subsection-header">
-              <span className="planning-subsection-title">Other Links</span>
-              {adding !== 'other' && (
-                <button className="planning-add-btn" onClick={() => setAdding('other')}>+ Add</button>
-              )}
-            </div>
-            {otherLinks.map(link => (
-              <LinkRow key={link.id} link={link} onRemove={() => onRemove(link.id)} onTitleFetched={t => onUpdateTitle(link.id, t)} />
-            ))}
-            {adding === 'other' && (
-              <LinkInput onSave={url => addLink('other', url)} onCancel={() => setAdding(null)} />
-            )}
-          </div>
+      <div className="planning-panel-body">
+        {/* Notes */}
+        <div className="planning-notes-section">
+          <NotesArea value={notes} onChange={onNotesChange} />
         </div>
-      )}
+
+        {/* Other links */}
+        <div className="planning-subsection">
+          <div className="planning-subsection-header">
+            <span className="planning-subsection-title">Other Links</span>
+            {adding !== 'other' && (
+              <button className="planning-add-btn" onClick={() => setAdding('other')}>+ Add</button>
+            )}
+          </div>
+          {otherLinks.map(link => (
+            <LinkRow key={link.id} link={link} onRemove={() => onRemove(link.id)} onTitleFetched={t => onUpdateTitle(link.id, t)} />
+          ))}
+          {adding === 'other' && (
+            <LinkInput onSave={url => addLink('other', url)} onCancel={() => setAdding(null)} />
+          )}
+        </div>
+      </div>
     </div>
   )
 }

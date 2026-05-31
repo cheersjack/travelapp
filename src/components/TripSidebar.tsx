@@ -74,13 +74,10 @@ export function TripSidebar({
             const tripDays = allDays.filter(d => d.tripId === trip.id)
             const { startDate, endDate } = getTripDateRange(tripDays.map(d => d.date))
             const isActive = trip.id === currentTripId
-            const accentColor = trip.cityColors[trip.cities[0]] ?? '#ccc'
-
             return (
               <div
                 key={trip.id}
                 className={`trip-sidebar-item ${isActive ? 'trip-sidebar-item--active' : 'trip-sidebar-item--inactive'}`}
-                style={isActive ? { borderLeftColor: accentColor } : undefined}
                 onClick={() => onSelectTrip(trip.id)}
               >
                 <div className="trip-sidebar-emoji-wrap">

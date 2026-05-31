@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { v4 as uuid } from 'uuid'
+import { eachDayOfInterval, parseISO, format } from 'date-fns'
 import { useStorage } from './hooks/useStorage'
 import type { Trip, TripDay, PlaceEntry, TravelSegment, TripLink, BudgetItem, TripBudget, CityInput, Accommodation, PlanningLink } from './types'
 import { assignCityColors, CITY_COLORS } from './utils/colors'
@@ -14,6 +15,7 @@ export default function App() {
   const [accommodations, setAccommodations] = useStorage<Record<string, Accommodation[]>>('travel_accommodations', {})
   const [planningLinks, setPlanningLinks] = useStorage<Record<string, PlanningLink[]>>('travel_planning', {})
   const [linkedLists, setLinkedLists] = useStorage<Record<string, string | null>>('travel_linked_lists', {})
+  const [cityLinkedLists, setCityLinkedListsData] = useStorage<Record<string, Record<string, string | null>>>('travel_city_linked_lists', {})
   const [planningNotes, setPlanningNotes] = useStorage<Record<string, string>>('travel_planning_notes', {})
 
   const [currentTripId, setCurrentTripId] = useState<string | null>(() => {
@@ -33,6 +35,7 @@ export default function App() {
   const currentPlanningLinks = currentTripId ? (planningLinks[currentTripId] ?? []) : []
   const currentPlanningNotes = currentTripId ? (planningNotes[currentTripId] ?? '') : ''
   const currentLinkedListId = currentTripId ? (linkedLists[currentTripId] ?? null) : null
+  const currentCityLinkedLists = currentTripId ? (cityLinkedLists[currentTripId] ?? {}) : {}
 
   function createTrip(name: string, cityInputs: CityInput[], emoji: string) {
     const id = uuid()
@@ -75,6 +78,56 @@ export default function App() {
     setTrips(prev => prev.map(t => t.id === tripId ? { ...t, name } : t))
   }
 
+  function setTripDates(tripId: string, startDate: string, endDate: string) {
+    setTrips(prev => prev.map(t => t.id === tripId ? { ...t, startDate, endDate } : t))
+  }
+
+  function setCityDateRange(tripId: string, city: string, start: string, end: string) {
+    // All trip mutations inside the functional updater so they read from current state
+    setTrips(prev => prev.map(t => {
+      if (t.id !== tripId) return t
+      const allRanges = { ...(t.cityDateRanges ?? {}), [city]: { start, end } }
+      const allStarts = Object.values(allRanges).map(r => r.start).sort()
+      const allEnds = Object.values(allRanges).map(r => r.end).sort()
+      const sortedCities = [...t.cities].sort((a, b) => {
+        const sa = allRanges[a]?.start ?? ''
+        const sb = allRanges[b]?.start ?? ''
+        return sa.localeCompare(sb)
+      })
+      return {
+        ...t,
+        cities: sortedCities,
+        cityDateRanges: allRanges,
+        startDate: allStarts[0],
+        endDate: allEnds[allEnds.length - 1],
+      }
+    }))
+
+    const newDates = new Set(
+      eachDayOfInterval({ start: parseISO(start), end: parseISO(end) })
+        .map(d => format(d, 'yyyy-MM-dd'))
+    )
+
+    setDays(prev => {
+      // Clear city from days that were in the old range but not the new range
+      let updated = prev.map(d => {
+        if (d.tripId !== tripId || d.city !== city) return d
+        if (!newDates.has(d.date)) return { ...d, city: null }
+        return d
+      })
+      // Create or update days in the new range
+      for (const date of newDates) {
+        const existing = updated.find(d => d.tripId === tripId && d.date === date)
+        if (existing) {
+          updated = updated.map(d => d.id === existing.id ? { ...d, city } : d)
+        } else {
+          updated = [...updated, { id: uuid(), tripId, date, city, activities: [], travel: [] }]
+        }
+      }
+      return updated
+    })
+  }
+
   function addDay(tripId: string, date: string) {
     setDays(prev => {
       if (prev.some(d => d.tripId === tripId && d.date === date)) return prev
@@ -103,7 +156,9 @@ export default function App() {
       const cities = t.cities.filter(c => c !== cityName)
       const cityColors = { ...t.cityColors }
       delete cityColors[cityName]
-      return { ...t, cities, cityColors }
+      const cityDateRanges = t.cityDateRanges ? { ...t.cityDateRanges } : undefined
+      if (cityDateRanges) delete cityDateRanges[cityName]
+      return { ...t, cities, cityColors, cityDateRanges }
     }))
     setDays(prev => prev.map(d =>
       d.tripId === tripId && d.city === cityName ? { ...d, city: null } : d
@@ -217,6 +272,13 @@ export default function App() {
     setLinkedLists(prev => ({ ...prev, [tripId]: listId }))
   }
 
+  function setCityLinkedList(tripId: string, city: string, listId: string | null) {
+    setCityLinkedListsData(prev => ({
+      ...prev,
+      [tripId]: { ...(prev[tripId] ?? {}), [city]: listId },
+    }))
+  }
+
   function dropPlaceToDay(tripId: string, date: string, place: import('./utils/supabase').ImportedPlace) {
     const existingDay = days.find(d => d.tripId === tripId && d.date === date)
     const dayId = existingDay?.id ?? uuid()
@@ -304,7 +366,11 @@ export default function App() {
       onPlanningNotesChange={(notes) => currentTripId && setPlanningNotes(prev => ({ ...prev, [currentTripId]: notes }))}
       linkedListId={currentLinkedListId}
       onSetLinkedList={(id) => currentTripId && setLinkedList(currentTripId, id)}
+      cityLinkedLists={currentCityLinkedLists}
+      onSetCityLinkedList={(city, id) => currentTripId && setCityLinkedList(currentTripId, city, id)}
       onDropPlaceToDay={(date, place) => currentTripId && dropPlaceToDay(currentTripId, date, place)}
+      onSetTripDates={(start, end) => currentTripId && setTripDates(currentTripId, start, end)}
+      onSetCityDateRange={(city, start, end) => currentTripId && setCityDateRange(currentTripId, city, start, end)}
     />
   )
 }

@@ -4,6 +4,7 @@ import { fetchLists, fetchPlacesForList, type ImportedList, type ImportedPlace }
 import { hexToRgba } from '../utils/colors'
 import { CalendarPanel } from './CalendarPanel'
 import { DayPanel } from './DayPanel'
+import { CityPanel } from './CityPanel'
 import { MapPanel } from './MapPanel'
 import { IdeasPool } from './IdeasPool'
 import { TripOverview } from './TripOverview'
@@ -57,6 +58,10 @@ interface Props {
   linkedListId: string | null
   onSetLinkedList: (id: string | null) => void
   onDropPlaceToDay: (date: string, place: ImportedPlace) => void
+  onSetTripDates: (startDate: string, endDate: string) => void
+  onSetCityDateRange: (city: string, start: string, end: string) => void
+  cityLinkedLists: Record<string, string | null>
+  onSetCityLinkedList: (city: string, id: string | null) => void
 }
 
 export function TripView({
@@ -70,7 +75,8 @@ export function TripView({
   accommodations, onAddAccommodation, onRemoveAccommodation,
   planningLinks, onAddPlanningLink, onRemovePlanningLink, onUpdatePlanningLinkTitle,
   planningNotes, onPlanningNotesChange,
-  linkedListId, onSetLinkedList, onDropPlaceToDay,
+  linkedListId, onSetLinkedList, onDropPlaceToDay, onSetTripDates, onSetCityDateRange,
+  cityLinkedLists, onSetCityLinkedList,
 }: Props) {
   const [selectedDate, setSelectedDate] = useState<string | null>(null)
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null)
@@ -78,17 +84,23 @@ export function TripView({
   const [availableLists, setAvailableLists] = useState<ImportedList[]>([])
   const [importedPlaces, setImportedPlaces] = useState<ImportedPlace[]>([])
   const [showImportedOnMap, setShowImportedOnMap] = useState(true)
+  const [rightColWidth, setRightColWidth] = useState(() => Math.round(window.innerWidth * 0.25))
+  const rightColWidthRef = useRef(rightColWidth)
 
   // Load available lists once
   useEffect(() => {
     fetchLists().then(setAvailableLists)
   }, [])
 
-  // Load places when linked list changes
+  // Load places for the currently-viewed city's linked list (falls back to trip-level list)
+  const selectedCityName = selectedDate ? days.find(d => d.date === selectedDate)?.city ?? null : null
+  const activeCityListId = selectedCityName ? (cityLinkedLists[selectedCityName] ?? null) : null
+  const activeListId = activeCityListId ?? linkedListId
+
   useEffect(() => {
-    if (!linkedListId) { setImportedPlaces([]); return }
-    fetchPlacesForList(linkedListId).then(setImportedPlaces)
-  }, [linkedListId])
+    if (!activeListId) { setImportedPlaces([]); return }
+    fetchPlacesForList(activeListId).then(setImportedPlaces)
+  }, [activeListId])
   const [editingCity, setEditingCity] = useState<string | null>(null)
   const [editCityName, setEditCityName] = useState('')
   const editInputRef = useRef<HTMLInputElement>(null)
@@ -129,6 +141,24 @@ export function TripView({
     setEditingCity(null)
   }
 
+  function onColResizeStart(e: React.MouseEvent) {
+    e.preventDefault()
+    const startX = e.clientX
+    const startW = rightColWidthRef.current
+    function onMove(ev: MouseEvent) {
+      const delta = startX - ev.clientX
+      const w = Math.min(800, Math.max(180, startW + delta))
+      setRightColWidth(w)
+      rightColWidthRef.current = w
+    }
+    function onUp() {
+      document.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseup', onUp)
+    }
+    document.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseup', onUp)
+  }
+
   return (
     <div className="trip-view">
       {/* Header — only shown when a trip is active */}
@@ -136,40 +166,6 @@ export function TripView({
         <div className="trip-header">
           <span className="trip-header-emoji">{trip.emoji || '✈️'}</span>
           <span className="trip-header-name">{trip.name}</span>
-          <div className="trip-header-legend">
-            {trip.cities.map(city => {
-              const color = trip.cityColors[city] ?? '#ccc'
-              if (editingCity === city) {
-                return (
-                  <input
-                    key={city}
-                    ref={editInputRef}
-                    className="city-chip-edit"
-                    style={{ borderColor: color, color }}
-                    value={editCityName}
-                    onChange={e => setEditCityName(e.target.value)}
-                    onBlur={saveEditCity}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter') saveEditCity()
-                      if (e.key === 'Escape') setEditingCity(null)
-                    }}
-                  />
-                )
-              }
-              return (
-                <span
-                  key={city}
-                  className="city-chip city-chip--editable"
-                  style={{ background: hexToRgba(color, 0.12), color }}
-                  onClick={() => startEditCity(city)}
-                  title="Click to rename"
-                >
-                  <span className="city-chip-dot" style={{ background: color }} />
-                  {city}
-                </span>
-              )
-            })}
-          </div>
         </div>
       )}
 
@@ -206,7 +202,35 @@ export function TripView({
               <div className="day-empty">
                 <span>Create or select a trip to get started</span>
               </div>
-            ) : selectedDate ? (
+            ) : selectedDate && selectedDay?.city ? (
+              <CityPanel
+                trip={trip}
+                city={selectedDay.city}
+                days={days.filter(d => d.city === selectedDay!.city)}
+                selectedPlaceId={selectedPlaceId}
+                onSelectPlace={setSelectedPlaceId}
+                onClose={() => setSelectedDate(null)}
+                onAddActivity={onAddActivity}
+                onUpdateActivity={onUpdateActivity}
+                onRemoveActivity={onRemoveActivity}
+                onAddTravel={onAddTravel}
+                onRemoveTravel={onRemoveTravel}
+                onUpdateTravel={onUpdateTravel}
+                onUpdateDay={onUpdateDay}
+                accommodations={accommodations.filter(a => a.city === selectedDay!.city)}
+                onAddAccommodation={onAddAccommodation}
+                onRemoveAccommodation={onRemoveAccommodation}
+                selectedAccomId={selectedAccomId}
+                onSelectAccom={setSelectedAccomId}
+                budgetCurrency={budget.currency}
+                availableLists={availableLists}
+                linkedListId={activeCityListId}
+                onSetLinkedList={id => onSetCityLinkedList(selectedDay!.city!, id)}
+                importedPlaces={importedPlaces}
+                showImportedOnMap={showImportedOnMap}
+                onToggleImportedOnMap={() => setShowImportedOnMap(v => !v)}
+              />
+            ) : selectedDate && selectedDay ? (
               <DayPanel
                 trip={trip}
                 day={selectedDay}
@@ -216,13 +240,11 @@ export function TripView({
                 onAddActivity={onAddActivity}
                 onUpdateActivity={onUpdateActivity}
                 onRemoveActivity={onRemoveActivity}
-                onAddTravel={seg => selectedDay && onAddTravel(selectedDay.id, seg)}
-                onRemoveTravel={id => selectedDay && onRemoveTravel(selectedDay.id, id)}
-                onUpdateTravel={(id, u) => selectedDay && onUpdateTravel(selectedDay.id, id, u)}
+                onAddTravel={seg => onAddTravel(selectedDay.id, seg)}
+                onRemoveTravel={id => onRemoveTravel(selectedDay.id, id)}
+                onUpdateTravel={(id, u) => onUpdateTravel(selectedDay.id, id, u)}
                 onClose={() => setSelectedDate(null)}
-                onRemoveDay={() => {
-                  if (selectedDay) { onRemoveDay(selectedDay.id); setSelectedDate(null) }
-                }}
+                onRemoveDay={() => { onRemoveDay(selectedDay.id); setSelectedDate(null) }}
               />
             ) : (
               <TripOverview
@@ -236,34 +258,18 @@ export function TripView({
                 onAddCity={onAddCity}
                 onRemoveCity={onRemoveCity}
                 onSelectDate={handleSelectDate}
-                accommodations={accommodations}
-                onAddAccommodation={onAddAccommodation}
-                onRemoveAccommodation={onRemoveAccommodation}
-                selectedAccomId={selectedAccomId}
-                onSelectAccom={setSelectedAccomId}
-                availableLists={availableLists}
-                linkedListId={linkedListId}
-                onSetLinkedList={onSetLinkedList}
-                importedPlaces={importedPlaces}
-                showImportedOnMap={showImportedOnMap}
-                onToggleImportedOnMap={() => setShowImportedOnMap(v => !v)}
+                onSetTripDates={onSetTripDates}
+                onSetCityDateRange={onSetCityDateRange}
               />
             )}
           </div>
-          {trip && (
-            <PlanningPanel
-              planningLinks={planningLinks}
-              onAdd={onAddPlanningLink}
-              onRemove={onRemovePlanningLink}
-              onUpdateTitle={onUpdatePlanningLinkTitle}
-              notes={planningNotes}
-              onNotesChange={onPlanningNotesChange}
-            />
-          )}
         </div>
 
-        {/* Right: map */}
-        <div className="trip-col" style={{ display: 'flex', flexDirection: 'column' }}>
+        {/* Resize handle between center and right */}
+        <div className="col-resize-handle" onMouseDown={onColResizeStart} />
+
+        {/* Right: map + planning panel */}
+        <div className="trip-col" style={{ display: 'flex', flexDirection: 'column', position: 'relative', width: rightColWidth, flexShrink: 0 }}>
           {trip ? (
             <MapPanel
               trip={trip}
@@ -277,6 +283,18 @@ export function TripView({
             />
           ) : (
             <div style={{ flex: 1, background: 'var(--bg)' }} />
+          )}
+          {trip && (
+            <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 10 }}>
+              <PlanningPanel
+                planningLinks={planningLinks}
+                onAdd={onAddPlanningLink}
+                onRemove={onRemovePlanningLink}
+                onUpdateTitle={onUpdatePlanningLinkTitle}
+                notes={planningNotes}
+                onNotesChange={onPlanningNotesChange}
+              />
+            </div>
           )}
         </div>
       </div>

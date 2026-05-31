@@ -3,8 +3,7 @@ import { CityAutocomplete } from './CityAutocomplete'
 import { v4 as uuid } from 'uuid'
 import { differenceInDays, parseISO, format } from 'date-fns'
 import { getTripDateRange, formatDateRange } from '../utils/dates'
-import type { Trip, TripDay, BudgetItem, BudgetCategory, TripBudget, TravelSegment, Accommodation } from '../types'
-import type { ImportedList, ImportedPlace } from '../utils/supabase'
+import type { Trip, TripDay, BudgetItem, BudgetCategory, TripBudget, TravelSegment } from '../types'
 
 
 const TRAVEL_LABELS: Record<TravelSegment['type'], string> = {
@@ -26,17 +25,8 @@ interface Props {
   onAddCity: (city: import('../types').CityInput) => void
   onRemoveCity: (name: string) => void
   onSelectDate: (date: string) => void
-  accommodations: Accommodation[]
-  onAddAccommodation: (item: Accommodation) => void
-  onRemoveAccommodation: (itemId: string) => void
-  selectedAccomId: string | null
-  onSelectAccom: (id: string | null) => void
-  availableLists: ImportedList[]
-  linkedListId: string | null
-  onSetLinkedList: (id: string | null) => void
-  importedPlaces: ImportedPlace[]
-  showImportedOnMap: boolean
-  onToggleImportedOnMap: () => void
+  onSetTripDates: (startDate: string, endDate: string) => void
+  onSetCityDateRange: (city: string, start: string, end: string) => void
 }
 
 const BUDGET_CATEGORIES: { value: BudgetCategory; label: string }[] = [
@@ -63,51 +53,27 @@ export function TripOverview({
   trip, days, budget,
   onAddBudgetItem, onRemoveBudgetItem, onSetBudgetCurrency,
   onRenameCity, onAddCity, onRemoveCity, onSelectDate,
-  accommodations, onAddAccommodation, onRemoveAccommodation, selectedAccomId, onSelectAccom,
-  availableLists, linkedListId, onSetLinkedList, importedPlaces, showImportedOnMap, onToggleImportedOnMap,
+  onSetTripDates, onSetCityDateRange,
 }: Props) {
   const [editingCity, setEditingCity] = useState<string | null>(null)
   const [editCityName, setEditCityName] = useState('')
   const [addingCity, setAddingCity] = useState(false)
   const cityEditRef = useRef<HTMLInputElement>(null)
+  const [editingDates, setEditingDates] = useState(false)
+  const [draftStart, setDraftStart] = useState('')
+  const [draftEnd, setDraftEnd] = useState('')
+  const [editingCityDates, setEditingCityDates] = useState<string | null>(null)
+  const [cityDraftStart, setCityDraftStart] = useState('')
+  const [cityDraftEnd, setCityDraftEnd] = useState('')
+  const [cityDateError, setCityDateError] = useState<string | null>(null)
 
-  const [showBudget, setShowBudget] = useState(false)
-  useEffect(() => {
-    if (!selectedAccomId) return
-    function handler() { onSelectAccom(null) }
-    document.addEventListener('click', handler)
-    return () => document.removeEventListener('click', handler)
-  }, [selectedAccomId, onSelectAccom])
-
-  const [addingAccomFor, setAddingAccomFor] = useState<string | null>(null)
-  const [accomDesc, setAccomDesc] = useState('')
-  const [accomLink, setAccomLink] = useState('')
-  const [accomRate, setAccomRate] = useState('')
-  const [accomLocation, setAccomLocation] = useState<{ name: string, lat: number, lng: number } | null>(null)
-
-  function resetAccomForm() {
-    setAccomDesc(''); setAccomLink(''); setAccomRate(''); setAccomLocation(null); setAddingAccomFor(null)
-  }
-
-  function submitAccom(city: string) {
-    if (!accomDesc.trim()) return
-    onAddAccommodation({
-      id: uuid(), city,
-      description: accomDesc.trim(),
-      link: accomLink.trim(),
-      nightlyRate: accomRate.trim(),
-      locationName: accomLocation?.name,
-      lat: accomLocation?.lat,
-      lng: accomLocation?.lng,
-    })
-    resetAccomForm()
-  }
+  const [showBudget, setShowBudget] = useState(() => localStorage.getItem('budget-expanded') === 'true')
   const [budgetDesc, setBudgetDesc] = useState('')
   const [budgetCat, setBudgetCat] = useState<BudgetCategory>('flight')
   const [budgetAmt, setBudgetAmt] = useState('')
 
-  const daysWithCity = days.filter(d => d.city !== null)
-  const { startDate, endDate } = getTripDateRange(daysWithCity.map(d => d.date))
+  const startDate = trip.startDate ?? null
+  const endDate = trip.endDate ?? null
   const nights = startDate && endDate ? differenceInDays(parseISO(endDate), parseISO(startDate)) : 0
   const dateRange = formatDateRange(startDate, endDate)
 
@@ -115,11 +81,13 @@ export function TripOverview({
     .filter(d => Array.isArray(d.travel) ? d.travel.length > 0 : d.travel != null)
     .sort((a, b) => a.date.localeCompare(b.date))
 
-  // City breakdown: how many days assigned to each city
-  const cityDayCount = trip.cities.reduce<Record<string, number>>((acc, city) => {
-    acc[city] = days.filter(d => d.city === city).length
-    return acc
-  }, {})
+  // Sort cities by effective start date (explicit range or earliest day)
+  const sortedCities = [...trip.cities].sort((a, b) => {
+    const sa = trip.cityDateRanges?.[a]?.start ?? days.filter(d => d.city === a).map(d => d.date).sort()[0] ?? ''
+    const sb = trip.cityDateRanges?.[b]?.start ?? days.filter(d => d.city === b).map(d => d.date).sort()[0] ?? ''
+    return sa.localeCompare(sb)
+  })
+
 
   const total = budget.items.reduce((sum, i) => sum + i.amount, 0)
 
@@ -153,72 +121,110 @@ export function TripOverview({
       {/* Trip summary */}
       <div className="overview-summary">
         <div className="overview-trip-name">{trip.name}</div>
-        <div className="overview-meta">
-          <span>{dateRange}</span>
-          {nights > 0 && (
-            <>
-              <span className="overview-meta-dot">·</span>
-              <span>{nights} night{nights !== 1 ? 's' : ''}</span>
-            </>
-          )}
-        </div>
-        <div className="overview-cities">
-          {trip.cities.map((city, i) => (
-            <span key={city} className="overview-city-tag">
-              {editingCity === city ? (
-                <input
-                  ref={cityEditRef}
-                  autoFocus
-                  className="overview-city-edit"
-                  style={{ borderColor: trip.cityColors[city], color: trip.cityColors[city] }}
-                  value={editCityName}
-                  onChange={e => setEditCityName(e.target.value)}
-                  onBlur={commitEditCity}
-                  onKeyDown={e => {
-                    if (e.key === 'Enter') commitEditCity()
-                    if (e.key === 'Escape') setEditingCity(null)
-                  }}
-                />
-              ) : (
-                <>
-                  <span className="overview-city-dot" style={{ background: trip.cityColors[city] }} />
-                  <span
-                    className="overview-city-name"
-                    onDoubleClick={() => startEditCity(city)}
-                    title="Double-click to rename"
-                  >
-
-                    {city}
-                  </span>
-                  {cityDayCount[city] > 0 && (
-                    <span className="overview-city-nights">{cityDayCount[city]}d</span>
-                  )}
-                  <button
-                    className="overview-city-remove"
-                    onClick={() => onRemoveCity(city)}
-                    title="Remove city"
-                  >
-                    ×
-                  </button>
-                </>
-              )}
-              {i < trip.cities.length - 1 && editingCity !== city && (
-                <span className="overview-city-arrow">→</span>
-              )}
-            </span>
-          ))}
-          {addingCity ? (
-            <CityAutocomplete
-              placeholder="Search city…"
-              className="overview-city-add-input"
+        {editingDates ? (
+          <div className="overview-date-editor">
+            <input
+              type="date"
+              className="overview-date-input"
+              value={draftStart}
+              onChange={e => setDraftStart(e.target.value)}
               autoFocus
-              onSelect={commitAddCity}
-              onCancel={() => setAddingCity(false)}
             />
+            <span className="overview-meta-dot">–</span>
+            <input
+              type="date"
+              className="overview-date-input"
+              value={draftEnd}
+              min={draftStart}
+              onChange={e => setDraftEnd(e.target.value)}
+            />
+            <button className="btn btn-primary btn-sm" onClick={() => {
+              if (draftStart && draftEnd) onSetTripDates(draftStart, draftEnd)
+              setEditingDates(false)
+            }}>Set</button>
+            <button className="btn btn-ghost btn-sm" onClick={() => setEditingDates(false)}>Cancel</button>
+          </div>
+        ) : (
+          <div
+            className="overview-meta overview-meta--clickable"
+            onClick={() => {
+              setDraftStart(startDate ?? '')
+              setDraftEnd(endDate ?? '')
+              setEditingDates(true)
+            }}
+            title="Click to set trip dates"
+          >
+            <span>{dateRange}</span>
+            {nights > 0 && (
+              <>
+                <span className="overview-meta-dot">·</span>
+                <span>{nights} night{nights !== 1 ? 's' : ''}</span>
+              </>
+            )}
+          </div>
+        )}
+        <div className="overview-city-list">
+          {sortedCities.map(city => {
+            const color = trip.cityColors[city] ?? '#ccc'
+            const range = trip.cityDateRanges?.[city]
+            const isEditingThisCity = editingCityDates === city
+            return (
+              <div key={city} className="overview-city-row">
+                <span className="overview-city-dot" style={{ background: color }} />
+                {editingCity === city ? (
+                  <input
+                    ref={cityEditRef}
+                    autoFocus
+                    className="overview-city-edit"
+                    style={{ borderColor: color, color }}
+                    value={editCityName}
+                    onChange={e => setEditCityName(e.target.value)}
+                    onBlur={commitEditCity}
+                    onKeyDown={e => { if (e.key === 'Enter') commitEditCity(); if (e.key === 'Escape') setEditingCity(null) }}
+                  />
+                ) : (
+                  <span className="overview-city-name" onDoubleClick={() => startEditCity(city)} title="Double-click to rename">{city}</span>
+                )}
+                {isEditingThisCity ? (
+                  <div className="overview-date-editor" style={{ marginBottom: 0 }}>
+                    <input type="date" className="overview-date-input" value={cityDraftStart} autoFocus onChange={e => { setCityDraftStart(e.target.value); setCityDateError(null) }} />
+                    <span className="overview-meta-dot">–</span>
+                    <input type="date" className="overview-date-input" value={cityDraftEnd} min={cityDraftStart} onChange={e => { setCityDraftEnd(e.target.value); setCityDateError(null) }} />
+                    <button className="btn btn-primary btn-sm" onClick={() => {
+                      if (!cityDraftStart || !cityDraftEnd) return
+                      const clash = trip.cities.find(c => {
+                        if (c === city) return false
+                        const r = trip.cityDateRanges?.[c]
+                        return r && cityDraftStart <= r.end && cityDraftEnd >= r.start
+                      })
+                      if (clash) { setCityDateError(`Overlaps with ${clash}`); return }
+                      onSetCityDateRange(city, cityDraftStart, cityDraftEnd)
+                      setEditingCityDates(null)
+                      setCityDateError(null)
+                    }}>Set</button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => { setEditingCityDates(null); setCityDateError(null) }}>Cancel</button>
+                    {cityDateError && <span className="city-date-error">{cityDateError}</span>}
+                  </div>
+                ) : (
+                  <span
+                    className="overview-city-date-range"
+                    onClick={() => { setEditingCityDates(city); setCityDraftStart(range?.start ?? ''); setCityDraftEnd(range?.end ?? '') }}
+                    title="Click to set dates"
+                  >
+                    {range
+                      ? `${format(parseISO(range.start), 'd MMM')} – ${format(parseISO(range.end), 'd MMM')}`
+                      : 'Set dates'
+                    }
+                  </span>
+                )}
+                <button className="overview-city-remove" onClick={() => onRemoveCity(city)}>×</button>
+              </div>
+            )
+          })}
+          {addingCity ? (
+            <CityAutocomplete placeholder="Search city…" className="overview-city-add-input" autoFocus onSelect={commitAddCity} onCancel={() => setAddingCity(false)} />
           ) : (
-            <button className="overview-city-add" onClick={() => setAddingCity(true)}>
-              + city
-            </button>
+            <button className="overview-city-add" onClick={() => setAddingCity(true)}>+ city</button>
           )}
         </div>
       </div>
@@ -256,179 +262,12 @@ export function TripOverview({
         </div>
       )}
 
-      {/* Accommodation */}
-      <div className="overview-section">
-        <div className="overview-section-header">
-          <span className="overview-section-title">Accommodation</span>
-        </div>
-        {trip.cities.map(city => {
-          const cityAccoms = accommodations.filter(a => a.city === city)
-          const isAdding = addingAccomFor === city
-          const color = trip.cityColors[city] ?? '#ccc'
-          return (
-            <div key={city} className="accom-city-group">
-              <div className="accom-city-header">
-                <span className="accom-city-dot" style={{ background: color }} />
-                <span className="accom-city-name">{city}</span>
-                {!isAdding && (
-                  <button className="btn btn-ghost btn-sm" onClick={() => setAddingAccomFor(city)}>+ Add</button>
-                )}
-              </div>
-
-              {cityAccoms.map(accom => {
-                const fullLink = accom.link
-                  ? (accom.link.startsWith('http') ? accom.link : `https://${accom.link}`)
-                  : null
-                let domain = ''
-                try { if (fullLink) domain = new URL(fullLink).hostname.replace('www.', '') } catch {}
-                return (
-                  <div
-                    key={accom.id}
-                    className={`accom-item ${selectedAccomId === accom.id ? 'accom-item--selected' : ''}`}
-                    onClick={e => e.stopPropagation()}
-                    onMouseDown={() => accom.lat != null && onSelectAccom(selectedAccomId === accom.id ? null : accom.id)}
-                    style={{ cursor: accom.lat != null ? 'pointer' : 'default' }}
-                  >
-                    <div className="accom-item-main">
-                      <div className="accom-item-body">
-                        <span className="accom-desc">{accom.description}</span>
-                        {fullLink && domain && (
-                          <div className="accom-link-preview">
-                            <img
-                              src={`https://www.google.com/s2/favicons?sz=16&domain_url=${encodeURIComponent(fullLink)}`}
-                              width={12}
-                              height={12}
-                              alt=""
-                              onError={e => { (e.target as HTMLImageElement).style.display = 'none' }}
-                            />
-                            <span>{domain}</span>
-                          </div>
-                        )}
-                        {accom.locationName && (
-                          <div className="accom-location-tag">📍 {accom.locationName}</div>
-                        )}
-                      </div>
-                      {accom.nightlyRate && (
-                        <span className="accom-rate">{budget.currency}{accom.nightlyRate}/night</span>
-                      )}
-                    </div>
-                  <div style={{ display: 'flex', gap: 2, flexShrink: 0 }}>
-                    {fullLink && (
-                      <a href={fullLink} target="_blank" rel="noopener noreferrer" className="icon-btn" title="Open link">↗</a>
-                    )}
-                    <button className="icon-btn danger" onClick={() => onRemoveAccommodation(accom.id)}>×</button>
-                  </div>
-                  </div>
-                )
-              })}
-
-              {isAdding && (
-                <div className="accom-form">
-                  <input
-                    type="text"
-                    placeholder="Description (e.g. Hotel Monterey)"
-                    value={accomDesc}
-                    onChange={e => setAccomDesc(e.target.value)}
-                    autoFocus
-                    onKeyDown={e => { if (e.key === 'Escape') resetAccomForm() }}
-                  />
-                  <div className="accom-form-row">
-                    <input
-                      type="text"
-                      placeholder="Link (optional)"
-                      value={accomLink}
-                      onChange={e => setAccomLink(e.target.value)}
-                      onKeyDown={e => { if (e.key === 'Escape') resetAccomForm() }}
-                    />
-                    <input
-                      type="text"
-                      placeholder="Rate/night"
-                      className="accom-rate-input"
-                      value={accomRate}
-                      onChange={e => setAccomRate(e.target.value)}
-                      onKeyDown={e => { if (e.key === 'Escape') resetAccomForm() }}
-                    />
-                  </div>
-                  <div style={{ position: 'relative' }}>
-                    {accomLocation ? (
-                      <div className="accom-location-confirmed">
-                        <span>📍 {accomLocation.name}</span>
-                        <button className="icon-btn" onClick={() => setAccomLocation(null)} title="Remove location">×</button>
-                      </div>
-                    ) : (
-                      <CityAutocomplete
-                        placeholder="Search location (optional)…"
-                        types={['establishment', 'geocode']}
-                        onSelect={c => c.lat != null && c.lng != null
-                          ? setAccomLocation({ name: c.name, lat: c.lat, lng: c.lng })
-                          : undefined
-                        }
-                        onCancel={() => {}}
-                      />
-                    )}
-                  </div>
-                  <div className="modal-actions" style={{ marginTop: 8 }}>
-                    <button className="btn btn-ghost btn-sm" onClick={resetAccomForm}>Cancel</button>
-                    <button className="btn btn-primary btn-sm" onClick={() => submitAccom(city)} disabled={!accomDesc.trim()}>Add</button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )
-        })}
-      </div>
-
-      {/* Saved Lists */}
-      <div className="overview-section">
-        <div className="overview-section-header">
-          <span className="overview-section-title">Saved List</span>
-        </div>
-        <div className="saved-list-row">
-          <select
-            className="saved-list-select"
-            value={linkedListId ?? ''}
-            onChange={e => onSetLinkedList(e.target.value || null)}
-          >
-            <option value="">— Select a list —</option>
-            {availableLists.map(l => (
-              <option key={l.id} value={l.id}>{l.name}</option>
-            ))}
-          </select>
-          {linkedListId && (
-            <label className="saved-list-map-toggle" title="Show on map">
-              <input type="checkbox" checked={showImportedOnMap} onChange={onToggleImportedOnMap} />
-              <span>Map</span>
-            </label>
-          )}
-        </div>
-        {importedPlaces.length > 0 && (
-          <div className="imported-places-list">
-            {importedPlaces.map(place => (
-              <div
-                key={place.id}
-                className="imported-place-item"
-                draggable
-                onDragStart={e => e.dataTransfer.setData('application/json', JSON.stringify(place))}
-                title={place.address ?? place.name}
-              >
-                <span className="imported-place-icon">📍</span>
-                <div className="imported-place-info">
-                  <span className="imported-place-name">{place.name}</span>
-                  {place.address && <span className="imported-place-addr">{place.address}</span>}
-                </div>
-                <span className="imported-place-drag-hint">⠿</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
       {/* Budget */}
       <div className="overview-section">
         <div className="travel-toggle-row">
           <span className="section-label">Budget{total > 0 && !showBudget ? ` · ${budget.currency}${total.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}` : ''}</span>
           <label className="toggle-switch">
-            <input type="checkbox" checked={showBudget} onChange={() => setShowBudget(v => !v)} />
+            <input type="checkbox" checked={showBudget} onChange={() => setShowBudget(v => { localStorage.setItem('budget-expanded', String(!v)); return !v })} />
             <span className="toggle-slider" />
           </label>
         </div>

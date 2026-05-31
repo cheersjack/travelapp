@@ -11,6 +11,9 @@ export interface Trip {
   cities: string[]
   cityColors: Record<string, string>
   cityLocations: Record<string, { lat: number, lng: number }>
+  startDate?: string // YYYY-MM-DD
+  endDate?: string   // YYYY-MM-DD
+  cityDateRanges?: Record<string, { start: string, end: string }>
 }
 
 export interface TripDay {
